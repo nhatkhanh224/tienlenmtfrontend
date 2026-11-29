@@ -1,17 +1,19 @@
 import { Card, type Suit } from './card';
 import { GAME_RULES } from './rule-config';
 
-export enum ComboType {
-  INVALID = 0,
-  SINGLE = 1,
-  PAIR = 2,
-  THREE_OF_KIND = 3,
-  STRAIGHT = 4,
-  THREE_PAIRS = 5,
-  FOUR_OF_KIND = 6,
-  FOUR_PAIRS = 7,
-  DRAGON_STRAIGHT = 8
-}
+export const ComboType = {
+  INVALID: 0,
+  SINGLE: 1,
+  PAIR: 2,
+  THREE_OF_KIND: 3,
+  STRAIGHT: 4,
+  THREE_PAIRS: 5,
+  FOUR_OF_KIND: 6,
+  FOUR_PAIRS: 7,
+  DRAGON_STRAIGHT: 8
+} as const;
+
+export type ComboType = typeof ComboType[keyof typeof ComboType];
 
 export interface Combo {
   type: ComboType;

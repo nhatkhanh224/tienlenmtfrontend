@@ -102,7 +102,7 @@ const Login: React.FC = () => {
           TIẾN LÊN MIỀN TRUNG
         </h1>
         <p style={{ marginBottom: '25px', opacity: 0.85, fontSize: '1rem', color: '#ccc' }}>
-          Cổng Game Bài Realtime Đỉnh Cao
+          Cổng Game Bài Đỉnh Cao
         </p>
 
         {/* Tab Switcher */}

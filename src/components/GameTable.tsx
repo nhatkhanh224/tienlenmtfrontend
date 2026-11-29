@@ -7,6 +7,34 @@ import { Validator, ComboType } from '../game-engine/validator';
 import { BotAI } from '../game-engine/bot';
 import { socket, authenticateSocket, getUserId } from '../socket';
 import { GameEffects, type ComboEffectData } from './GameEffects';
+import './GameChat.css';
+
+interface RoomChatMessage {
+  id: string;
+  userId: string;
+  username: string;
+  message: string;
+  sentAt: number;
+}
+
+type RoomReactionType = 'laugh' | 'angry' | 'bomb' | 'wow' | 'heart';
+
+interface RoomReaction {
+  id: string;
+  userId: string;
+  username: string;
+  reaction: RoomReactionType;
+  targetUserId?: string;
+  sentAt: number;
+}
+
+const ROOM_REACTIONS: Array<{ type: RoomReactionType; icon: string; label: string }> = [
+  { type: 'laugh', icon: '😂', label: 'Vui' },
+  { type: 'angry', icon: '😡', label: 'Tức giận' },
+  { type: 'bomb', icon: '💣', label: 'Thả bom' },
+  { type: 'wow', icon: '😮', label: 'Bất ngờ' },
+  { type: 'heart', icon: '❤️', label: 'Yêu thích' }
+];
 
 const DEAL_CARD_INTERVAL_MS = 64;
 const DEAL_FINISH_BUFFER_MS = 420;
@@ -38,6 +66,16 @@ const GameTable: React.FC = () => {
   const joinedRoomRef = useRef<boolean>(false);
   const [username, setUsername] = useState<string>('Guest');
   const [showCopyToast, setShowCopyToast] = useState<boolean>(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState('');
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [isChoosingBombTarget, setIsChoosingBombTarget] = useState(false);
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number | null>(null);
+  const [avatarChats, setAvatarChats] = useState<Record<string, RoomChatMessage>>({});
+  const [avatarReactions, setAvatarReactions] = useState<Record<string, RoomReaction>>({});
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const isChatOpenRef = useRef(false);
 
   // Trạng thái chung
   const [hands, setHands] = useState<{ [key: number]: Card[] }>({ 0: [], 1: [], 2: [], 3: [] });
@@ -325,11 +363,47 @@ const GameTable: React.FC = () => {
       navigate('/lobby');
     };
 
+    const handleChatMessage = (message: RoomChatMessage) => {
+      setChatMessages(previous => [...previous.slice(-49), message]);
+      setAvatarChats(previous => ({ ...previous, [message.userId]: message }));
+      window.setTimeout(() => {
+        setAvatarChats(previous => {
+          if (previous[message.userId]?.id !== message.id) return previous;
+          const next = { ...previous };
+          delete next[message.userId];
+          return next;
+        });
+      }, 4200);
+      if (!isChatOpenRef.current && message.userId !== userIdRef.current) {
+        setUnreadChatCount(count => count + 1);
+      }
+    };
+
+    const handleReaction = (reaction: RoomReaction) => {
+      const effectUserId = reaction.targetUserId || reaction.userId;
+      setAvatarReactions(previous => ({ ...previous, [effectUserId]: reaction }));
+      window.setTimeout(() => {
+        setAvatarReactions(previous => {
+          if (previous[effectUserId]?.id !== reaction.id) return previous;
+          const next = { ...previous };
+          delete next[effectUserId];
+          return next;
+        });
+      }, 2600);
+    };
+
+    const handleChatError = (message: string) => {
+      showMessage(0, message);
+    };
+
     socket.on('room:update', handleRoomUpdate);
     socket.on('game:started', handleGameStarted);
     socket.on('game:update', handleGameUpdate);
     socket.on('room:cancelled', handleRoomCancelled);
     socket.on('error', handleError);
+    socket.on('room:chat', handleChatMessage);
+    socket.on('room:chat:error', handleChatError);
+    socket.on('room:reaction', handleReaction);
 
     // Socket.IO loses server-side room membership after a reconnect. Always
     // authenticate and rejoin here so room actions and broadcasts keep working.
@@ -377,8 +451,84 @@ const GameTable: React.FC = () => {
       socket.off('game:update', handleGameUpdate);
       socket.off('room:cancelled', handleRoomCancelled);
       socket.off('error', handleError);
+      socket.off('room:chat', handleChatMessage);
+      socket.off('room:chat:error', handleChatError);
+      socket.off('room:reaction', handleReaction);
     };
   }, [roomId, isOfflineMode, navigate]);
+
+  useEffect(() => {
+    isChatOpenRef.current = isChatOpen;
+    if (isChatOpen) {
+      setUnreadChatCount(0);
+      requestAnimationFrame(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }));
+    }
+  }, [isChatOpen]);
+
+  useEffect(() => {
+    if (isChatOpen) chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages, isChatOpen]);
+
+  useEffect(() => {
+    const deadline = Number(roomState?.turnEndsAt || 0);
+    const serverNow = Number(roomState?.serverNow || 0);
+    if (isOfflineMode || !deadline || isDealing || turn < 0) {
+      setTurnSecondsLeft(null);
+      return;
+    }
+
+    // Count from the remaining duration reported by the server instead of
+    // comparing two machines' wall clocks. A user's clock can be minutes
+    // ahead/behind the server, which previously forced the timer straight to 0.
+    const initialRemainingMs = Math.max(
+      0,
+      deadline - (serverNow > 0 ? serverNow : Date.now())
+    );
+    const countdownStartedAt = performance.now();
+
+    const updateCountdown = () => {
+      const elapsedMs = performance.now() - countdownStartedAt;
+      setTurnSecondsLeft(Math.max(0, Math.ceil((initialRemainingMs - elapsedMs) / 1000)));
+    };
+    updateCountdown();
+    const interval = window.setInterval(updateCountdown, 250);
+    return () => window.clearInterval(interval);
+  }, [roomState?.turnEndsAt, roomState?.serverNow, isOfflineMode, isDealing, turn]);
+
+  const sendChatMessage = (event: React.FormEvent) => {
+    event.preventDefault();
+    const message = chatDraft.replace(/\s+/g, ' ').trim();
+    if (!message || isOfflineMode || !roomId) return;
+    socket.emit('room:chat', { roomId, message: message.slice(0, 160) });
+    setChatDraft('');
+  };
+
+  const sendReaction = (reaction: RoomReactionType, targetUserId?: string) => {
+    if (isOfflineMode || !roomId) return;
+    if (reaction === 'bomb' && !targetUserId) {
+      setIsChoosingBombTarget(true);
+      return;
+    }
+    socket.emit('room:reaction', { roomId, reaction, targetUserId });
+    setIsChoosingBombTarget(false);
+  };
+
+  const renderAvatarSocial = (targetUserId?: string) => {
+    if (!targetUserId) return null;
+    const chat = avatarChats[targetUserId];
+    const reaction = avatarReactions[targetUserId];
+    const reactionMeta = reaction ? ROOM_REACTIONS.find(item => item.type === reaction.reaction) : undefined;
+    return (
+      <>
+        {chat && <div className="avatar-chat-bubble" key={chat.id}>{chat.message}</div>}
+        {reactionMeta && (
+          <div className={`avatar-reaction reaction-${reaction?.reaction}`} key={reaction?.id} aria-label={reactionMeta.label}>
+            {reactionMeta.icon}
+          </div>
+        )}
+      </>
+    );
+  };
 
   const updateStateFromPublicRoom = (data: any) => {
     if (!data || !data.players) return;
@@ -770,6 +920,7 @@ const GameTable: React.FC = () => {
         position: 'absolute', ...position, display: 'flex', flexDirection: 'column',
         alignItems: 'center', transform: isActive ? 'scale(1.1)' : 'scale(1)', transition: 'transform 0.3s'
       }}>
+        {renderAvatarSocial(playerInfo?.id)}
         {messages[playerIdx] && (
           <div className="animate-pop-in" style={{
             position: 'absolute', top: '-40px', background: 'white', color: 'black', 
@@ -788,6 +939,9 @@ const GameTable: React.FC = () => {
           marginBottom: '5px'
         }}>
           {isBot ? '🤖' : isActive ? '😎' : '👤'}
+          {isActive && turnSecondsLeft !== null && (
+            <div className={`avatar-turn-timer ${turnSecondsLeft <= 5 ? 'is-urgent' : ''}`}>{turnSecondsLeft}</div>
+          )}
           {rank && <div style={{ position: 'absolute', bottom: -10, right: -10, fontSize: '1.5rem', background: 'white', borderRadius: '50%', padding: '2px' }}>{rankIcons[rank]}</div>}
         </div>
         <div style={{ background: 'rgba(0,0,0,0.6)', padding: '2px 8px', borderRadius: '10px', fontSize: '0.9rem', color: 'white' }}>
@@ -842,6 +996,85 @@ const GameTable: React.FC = () => {
       <div style={{ position: 'absolute', top: 20, right: 20, zIndex: 10, background: 'rgba(0,0,0,0.5)', padding: '5px 15px', borderRadius: '20px', color: 'white' }}>
         {isOfflineMode ? '🤖 Chế độ Offline (Chơi với Bot)' : `🌐 Bàn Online #${roomId}`}
       </div>
+
+      {!isOfflineMode && (
+        <aside className={`room-chat ${isChatOpen ? 'is-open' : ''}`} aria-label="Chat trong phòng">
+          <button
+            className="room-chat-toggle"
+            type="button"
+            onClick={() => setIsChatOpen(open => !open)}
+            aria-expanded={isChatOpen}
+            aria-label={isChatOpen ? 'Đóng chat' : 'Mở chat'}
+          >
+            <span aria-hidden="true">●●</span>
+            <b>Chat</b>
+            {unreadChatCount > 0 && <i>{Math.min(unreadChatCount, 99)}</i>}
+          </button>
+
+          {isChatOpen && (
+            <div className="room-chat-panel">
+              <header>
+                <div><span className="chat-online-dot" /><strong>Chat bàn</strong></div>
+                <button type="button" onClick={() => { setIsChatOpen(false); setIsChoosingBombTarget(false); }} aria-label="Đóng chat">×</button>
+              </header>
+
+              <div className="room-chat-messages" aria-live="polite">
+                {chatMessages.length === 0 ? (
+                  <div className="room-chat-empty"><span>●●</span><p>Chưa có tin nhắn</p></div>
+                ) : chatMessages.map(message => {
+                  const isMine = message.userId === userIdRef.current;
+                  return (
+                    <div className={`room-chat-message ${isMine ? 'is-mine' : ''}`} key={message.id}>
+                      {!isMine && <span className="chat-author">{message.username}</span>}
+                      <p>{message.message}</p>
+                      <time>{new Date(message.sentAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time>
+                    </div>
+                  );
+                })}
+                <div ref={chatEndRef} />
+              </div>
+
+              {isChoosingBombTarget && (
+                <div className="bomb-target-picker" role="dialog" aria-label="Chọn đối thủ để ném bom">
+                  <div className="bomb-target-heading">
+                    <strong>Chọn mục tiêu</strong>
+                    <button type="button" onClick={() => setIsChoosingBombTarget(false)} aria-label="Hủy ném bom">×</button>
+                  </div>
+                  <div className="bomb-target-list">
+                    {playersInfo
+                      .filter(player => player?.id && player.id !== userIdRef.current)
+                      .map(player => (
+                        <button type="button" key={player.id} onClick={() => sendReaction('bomb', player.id)}>
+                          <span>{String(player.username || '?').trim().charAt(0).toUpperCase()}</span>
+                          <b>{player.username || 'Đối thủ'}</b>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="room-reactions" aria-label="Cảm xúc nhanh">
+                {ROOM_REACTIONS.map(item => (
+                  <button type="button" key={item.type} onClick={() => sendReaction(item.type)} aria-label={item.label} title={item.label}>
+                    {item.icon}
+                  </button>
+                ))}
+              </div>
+
+              <form className="room-chat-form" onSubmit={sendChatMessage}>
+                <input
+                  value={chatDraft}
+                  onChange={event => setChatDraft(event.target.value.slice(0, 160))}
+                  placeholder="Nhập tin nhắn..."
+                  aria-label="Tin nhắn"
+                  maxLength={160}
+                />
+                <button type="submit" disabled={!chatDraft.trim()} aria-label="Gửi tin nhắn">➤</button>
+              </form>
+            </div>
+          )}
+        </aside>
+      )}
 
       {/* Phòng chờ Online */}
       {isRoomWaiting && (
@@ -1141,10 +1374,14 @@ const GameTable: React.FC = () => {
           zIndex: 50
         }}>
           {turn === 0 ? "⚡ Tới lượt Bạn!" : `Đang chờ ${playersInfo[turn]?.username || `Player ${turn + 1}`} suy nghĩ...`}
+          {turnSecondsLeft !== null && (
+            <span className={`center-turn-timer ${turnSecondsLeft <= 5 ? 'is-urgent' : ''}`}>{turnSecondsLeft}s</span>
+          )}
         </div>
       )}
 
       {/* Khung điều khiển & bài trên tay của người chơi */}
+      {!isOfflineMode && <div className="local-avatar-social">{renderAvatarSocial(userIdRef.current)}</div>}
       <div style={{
         position: 'absolute', bottom: '15px', left: '50%', transform: 'translateX(-50%)',
         display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', zIndex: 100,
