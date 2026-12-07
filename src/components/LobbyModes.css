@@ -1,0 +1,36 @@
+.game-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 24px;
+}
+
+.game-mode-switch > button {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 72px;
+  padding: 12px 16px;
+  color: #aebeb8;
+  text-align: left;
+  background: rgba(5, 31, 25, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.game-mode-switch > button:hover { transform: translateY(-2px); border-color: rgba(105, 222, 176, 0.3); }
+.game-mode-switch > button.is-active { color: white; background: rgba(13, 81, 61, 0.88); border-color: rgba(105, 222, 176, 0.58); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2); }
+.game-mode-switch span { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; color: #08251c; font-size: 1rem; font-weight: 900; background: linear-gradient(135deg, #8aebc4, #47bd8e); border-radius: 13px; }
+.game-mode-switch div { display: flex; flex-direction: column; gap: 3px; }
+.game-mode-switch strong { font-size: 0.98rem; }
+.game-mode-switch small { color: #8ca69c; font-size: 0.72rem; }
+.game-mode-switch .is-active small { color: #b9d9cc; }
+
+@media (max-width: 600px) {
+  .game-mode-switch { gap: 8px; }
+  .game-mode-switch > button { min-height: 62px; padding: 9px; gap: 9px; }
+  .game-mode-switch span { flex-basis: 38px; width: 38px; height: 38px; }
+  .game-mode-switch strong { font-size: 0.84rem; }
+}

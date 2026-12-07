@@ -8,6 +8,8 @@ import { BotAI } from '../game-engine/bot';
 import { socket, authenticateSocket, getUserId } from '../socket';
 import { GameEffects, type ComboEffectData } from './GameEffects';
 import './GameChat.css';
+import './GameTable.css';
+import { useToast } from './Toast';
 
 interface RoomChatMessage {
   id: string;
@@ -65,7 +67,7 @@ const GameTable: React.FC = () => {
   const userIdRef = useRef<string>('');
   const joinedRoomRef = useRef<boolean>(false);
   const [username, setUsername] = useState<string>('Guest');
-  const [showCopyToast, setShowCopyToast] = useState<boolean>(false);
+  const { showToast } = useToast();
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
@@ -306,22 +308,23 @@ const GameTable: React.FC = () => {
 
   }, [isOfflineMode, location.pathname, navigate]);
 
-  const handleCopyRoomLink = () => {
+  const handleCopyRoomLink = async () => {
     const shareUrl = window.location.href;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(shareUrl);
-    } else {
-      const textArea = document.createElement('textarea');
-      textArea.value = shareUrl;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = shareUrl;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+      }
+      showToast('Đã sao chép link phòng.', 'success');
+    } catch {
+      showToast('Không thể sao chép link phòng.', 'error');
     }
-    setShowCopyToast(true);
-    setTimeout(() => {
-      setShowCopyToast(false);
-    }, 3000);
   };
 
   // --- ONLINE SOCKET.IO LOGIC ---
@@ -354,12 +357,12 @@ const GameTable: React.FC = () => {
     };
 
     const handleError = (msg: string) => {
-      alert(`Lỗi: ${msg}`);
+      showToast(msg, 'error');
     };
 
     const handleRoomCancelled = (data: { roomId: string; reason?: string }) => {
       joinedRoomRef.current = false;
-      alert(data.reason || 'Bàn đã bị hủy!');
+      showToast(data.reason || 'Bàn đã bị hủy!', 'warning');
       navigate('/lobby');
     };
 
@@ -418,7 +421,7 @@ const GameTable: React.FC = () => {
         socket.timeout(8000).emit('room:join', { roomId }, (timeoutError: Error | null, response: { ok: boolean; error?: string }) => {
           if (cancelled) return;
           if (timeoutError) {
-            alert('Lỗi: Máy chủ không phản hồi yêu cầu vào bàn.');
+            showToast('Máy chủ không phản hồi yêu cầu vào bàn.', 'error');
             navigate('/lobby');
             return;
           }
@@ -426,12 +429,12 @@ const GameTable: React.FC = () => {
             joinedRoomRef.current = true;
             return;
           }
-          alert(`Lỗi: ${response?.error || 'Không thể vào bàn.'}`);
+          showToast(response?.error || 'Không thể vào bàn.', 'error');
           navigate('/lobby');
         });
       } catch (error) {
         if (cancelled) return;
-        alert(`Lỗi: ${error instanceof Error ? error.message : 'Không thể xác thực kết nối.'}`);
+        showToast(error instanceof Error ? error.message : 'Không thể xác thực kết nối.', 'error');
         navigate('/login');
       }
     };
@@ -455,7 +458,7 @@ const GameTable: React.FC = () => {
       socket.off('room:chat:error', handleChatError);
       socket.off('room:reaction', handleReaction);
     };
-  }, [roomId, isOfflineMode, navigate]);
+  }, [roomId, isOfflineMode, navigate, showToast]);
 
   useEffect(() => {
     isChatOpenRef.current = isChatOpen;
@@ -806,18 +809,18 @@ const GameTable: React.FC = () => {
     const combo = Validator.getCombo(playedCards);
     
     if (combo.type === ComboType.INVALID) {
-      alert("Bộ bài không hợp lệ theo luật Tiến Lên!");
+      showToast('Bộ bài không hợp lệ theo luật Tiến Lên!', 'warning');
       setSelectedIndexes([]);
       return;
     }
 
     if (Validator.wouldFinishWithPig(myCards, playedCards)) {
-      alert("Không được đánh Heo (2) để về cuối!");
+      showToast('Không được đánh Heo (2) để về cuối!', 'warning');
       return;
     }
 
     if (!isNewRound && centerCombo && !Validator.canPlay(combo, centerCombo)) {
-      alert("Bài của bạn không thể chặt được bài trên bàn!");
+      showToast('Bài của bạn không thể chặt được bài trên bàn!', 'warning');
       setSelectedIndexes([]);
       return;
     }
@@ -827,7 +830,7 @@ const GameTable: React.FC = () => {
       if (myHandHas3Spades) {
         const has3Spades = playedCards.some(c => c.value === 3 && c.suit === 0);
         if (!has3Spades) {
-          alert("Ván đầu tiên BẮT BUỘC phải đánh ra bài chứa lá 3 Bích!");
+          showToast('Ván đầu tiên bắt buộc phải đánh lá 3 Bích!', 'warning');
           return;
         }
       }
@@ -857,7 +860,7 @@ const GameTable: React.FC = () => {
   const handlePass = () => {
     if (!isGamePlaying || turn !== 0) return;
     if (isNewRound) {
-      alert("Bạn là người mở vòng mới, không được bỏ lượt!");
+      showToast('Bạn mở vòng mới nên không thể bỏ lượt.', 'warning');
       return;
     }
     
@@ -876,9 +879,9 @@ const GameTable: React.FC = () => {
   const handleStartOnlineGame = () => {
     socket.timeout(8000).emit('room:start', { roomId }, (timeoutError: Error | null, response: { ok: boolean; error?: string }) => {
       if (timeoutError) {
-        alert('Lỗi: Máy chủ không phản hồi yêu cầu bắt đầu game.');
+        showToast('Máy chủ không phản hồi yêu cầu bắt đầu game.', 'error');
       } else if (!response?.ok) {
-        alert(`Lỗi: ${response?.error || 'Không thể bắt đầu game.'}`);
+        showToast(response?.error || 'Không thể bắt đầu game.', 'error');
       }
     });
   };
@@ -886,9 +889,9 @@ const GameTable: React.FC = () => {
   const handleAddBot = () => {
     socket.timeout(8000).emit('room:add_bot', { roomId }, (timeoutError: Error | null, response: { ok: boolean; error?: string }) => {
       if (timeoutError) {
-        alert('Lỗi: Máy chủ không phản hồi yêu cầu thêm Bot.');
+        showToast('Máy chủ không phản hồi yêu cầu thêm Bot.', 'error');
       } else if (!response?.ok) {
-        alert(`Lỗi: ${response?.error || 'Không thể thêm Bot.'}`);
+        showToast(response?.error || 'Không thể thêm Bot.', 'error');
       }
     });
   };
@@ -960,18 +963,6 @@ const GameTable: React.FC = () => {
       {/* Visual Combo Effects Overlay */}
       <GameEffects effect={activeEffect} />
       
-      {/* Toast Notification khi sao chép link */}
-      {showCopyToast && (
-        <div className="animate-pop-in" style={{
-          position: 'absolute', top: '70px', left: '50%', transform: 'translateX(-50%)',
-          zIndex: 200, background: 'linear-gradient(135deg, #10b981, #059669)', color: 'white',
-          padding: '10px 24px', borderRadius: '30px', fontWeight: 'bold', fontSize: '0.95rem',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.4)', border: '1.5px solid rgba(255,255,255,0.4)'
-        }}>
-          📋 Đã sao chép link sòng! Gửi cho bạn bè để tự động vào bàn chơi.
-        </div>
-      )}
-
       {/* Header buttons */}
       <div style={{ position: 'absolute', top: 20, left: 20, zIndex: 10, display: 'flex', gap: '10px' }}>
         <button className="btn btn-secondary" onClick={handleLeaveRoom} style={{ padding: '8px 16px', fontSize: '1rem' }}>

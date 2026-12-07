@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import '../index.css';
 import { socket, authenticateSocket } from '../socket';
 import { getBackendUrl } from '../config';
+import { useToast } from './Toast';
+import './LobbyModes.css';
+
+type GameMode = 'tienlen' | 'blackjack';
 
 interface RoomInfo {
   id: string;
@@ -10,6 +14,7 @@ interface RoomInfo {
   status: 'WAITING' | 'PLAYING' | 'FINISHED';
   bet: number;
   hostName: string;
+  gameMode?: GameMode;
 }
 
 const Lobby: React.FC = () => {
@@ -17,6 +22,8 @@ const Lobby: React.FC = () => {
   const navigate = useNavigate();
   const [username, setUsername] = useState<string>('Guest');
   const [userBalance, setUserBalance] = useState<number | null>(null);
+  const [gameMode, setGameMode] = useState<GameMode>('tienlen');
+  const { showToast } = useToast();
 
   const fetchBalance = async () => {
     try {
@@ -50,7 +57,7 @@ const Lobby: React.FC = () => {
     };
 
     const handleError = (msg: string) => {
-      alert(`Lỗi: ${msg}`);
+      showToast(msg, 'error');
     };
 
     socket.on('lobby:rooms', handleRoomsUpdate);
@@ -63,7 +70,7 @@ const Lobby: React.FC = () => {
         socket.emit('lobby:get_rooms');
       })
       .catch((error: Error) => {
-        alert(`Lỗi: ${error.message}`);
+        showToast(error.message, 'error');
         navigate('/login');
       });
 
@@ -71,7 +78,7 @@ const Lobby: React.FC = () => {
       socket.off('lobby:rooms', handleRoomsUpdate);
       socket.off('error', handleError);
     };
-  }, [navigate]);
+  }, [navigate, showToast]);
 
   const handleLogout = () => {
     localStorage.removeItem('token');
@@ -81,36 +88,41 @@ const Lobby: React.FC = () => {
   };
 
   const handleCreateRoom = () => {
-    socket.timeout(8000).emit('room:create', { bet: 1000 }, (timeoutError: Error | null, response: { ok: boolean; roomId?: string; error?: string }) => {
+    const eventName = gameMode === 'blackjack' ? 'blackjack:create' : 'room:create';
+    socket.timeout(8000).emit(eventName, { bet: 1000 }, (timeoutError: Error | null, response: { ok: boolean; roomId?: string; error?: string }) => {
       if (timeoutError) {
-        alert('Lỗi: Máy chủ không phản hồi yêu cầu tạo bàn.');
+        showToast('Máy chủ không phản hồi yêu cầu tạo bàn.', 'error');
         return;
       }
       if (response?.ok && response.roomId) {
-        navigate(`/game/${response.roomId}`);
+        navigate(gameMode === 'blackjack' ? `/blackjack/${response.roomId}` : `/game/${response.roomId}`);
       } else {
-        alert(`Lỗi: ${response?.error || 'Không thể tạo bàn.'}`);
+        showToast(response?.error || 'Không thể tạo bàn.', 'error');
       }
     });
   };
 
-  const handleJoinRoom = (roomId: string) => {
-    socket.timeout(8000).emit('room:join', { roomId }, (timeoutError: Error | null, response: { ok: boolean; error?: string }) => {
+  const handleJoinRoom = (room: RoomInfo) => {
+    const mode = room.gameMode || 'tienlen';
+    const eventName = mode === 'blackjack' ? 'blackjack:join' : 'room:join';
+    socket.timeout(8000).emit(eventName, { roomId: room.id }, (timeoutError: Error | null, response: { ok: boolean; error?: string }) => {
       if (timeoutError) {
-        alert('Lỗi: Máy chủ không phản hồi yêu cầu vào bàn.');
+        showToast('Máy chủ không phản hồi yêu cầu vào bàn.', 'error');
         return;
       }
       if (response?.ok) {
-        navigate(`/game/${roomId}`);
+        navigate(mode === 'blackjack' ? `/blackjack/${room.id}` : `/game/${room.id}`);
       } else {
-        alert(`Lỗi: ${response?.error || 'Không thể vào bàn.'}`);
+        showToast(response?.error || 'Không thể vào bàn.', 'error');
       }
     });
   };
 
   const handlePlayOffline = () => {
-    navigate('/game/offline');
+    navigate(gameMode === 'blackjack' ? '/blackjack/offline' : '/game/offline');
   };
+
+  const visibleRooms = rooms.filter(room => (room.gameMode || 'tienlen') === gameMode);
 
   return (
     <div style={{ padding: '20px', maxWidth: '850px', margin: '0 auto' }}>
@@ -135,7 +147,7 @@ const Lobby: React.FC = () => {
         
         <div style={{ display: 'flex', gap: '10px' }}>
           <button className="btn btn-secondary" style={{ padding: '10px 20px', fontSize: '0.95rem' }} onClick={handlePlayOffline}>
-            🤖 Chơi Offline với Bot
+            🤖 Chơi thử
           </button>
           <button className="btn" style={{ padding: '10px 20px', fontSize: '1rem', background: 'linear-gradient(45deg, #10b981, #059669)' }} onClick={handleCreateRoom}>
             ➕ TẠO BÀN MỚI
@@ -146,20 +158,29 @@ const Lobby: React.FC = () => {
         </div>
       </div>
 
+      <section className="game-mode-switch" aria-label="Chọn chế độ chơi">
+        <button type="button" className={gameMode === 'tienlen' ? 'is-active' : ''} onClick={() => setGameMode('tienlen')}>
+          <span>♠</span><div><strong>Tiến Lên</strong><small>Miền Trung</small></div>
+        </button>
+        <button type="button" className={gameMode === 'blackjack' ? 'is-active' : ''} onClick={() => setGameMode('blackjack')}>
+          <span>21</span><div><strong>Xì Dách</strong><small>Đấu nhà cái</small></div>
+        </button>
+      </section>
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-        <h3 style={{ color: 'white', letterSpacing: '1px' }}>🌐 Danh Sách Bàn Online ({rooms.length})</h3>
+        <h3 style={{ color: 'white', letterSpacing: '1px' }}>🌐 Bàn {gameMode === 'blackjack' ? 'Xì Dách' : 'Tiến Lên'} ({visibleRooms.length})</h3>
         <span style={{ fontSize: '0.85rem', color: '#2ed573' }}>● Đã kết nối Socket Server</span>
       </div>
 
       {/* Danh sách phòng */}
-      {rooms.length === 0 ? (
+      {visibleRooms.length === 0 ? (
         <div className="glass-panel" style={{ padding: '40px', textAlign: 'center', color: '#ccc' }}>
           <div style={{ fontSize: '3rem', marginBottom: '10px' }}>🃏</div>
           <p style={{ fontSize: '1.1rem' }}>Chưa có bàn nào được tạo. Hãy nhấn <strong>"TẠO BÀN MỚI"</strong> để bắt đầu!</p>
         </div>
       ) : (
         <div style={{ display: 'grid', gap: '15px' }}>
-          {rooms.map(room => (
+          {visibleRooms.map(room => (
             <div key={room.id} className="glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '15px 20px', transition: 'transform 0.2s' }}>
               <div>
                 <h3 style={{ fontSize: '1.4rem', marginBottom: '5px', color: 'var(--secondary-color)' }}>Bàn #{room.id}</h3>
@@ -183,7 +204,7 @@ const Lobby: React.FC = () => {
                   className={room.status === 'WAITING' && room.playersCount < 4 ? 'btn btn-secondary' : 'btn'}
                   disabled={room.status === 'PLAYING' || room.playersCount === 4}
                   style={{ opacity: (room.status === 'PLAYING' || room.playersCount === 4) ? 0.5 : 1, width: '120px' }}
-                  onClick={() => handleJoinRoom(room.id)}
+                  onClick={() => handleJoinRoom(room)}
                 >
                   {room.status === 'PLAYING' ? 'Đang chơi' : room.playersCount === 4 ? 'Đã đầy' : 'VÀO BÀN'}
                 </button>
